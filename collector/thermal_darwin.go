@@ -174,7 +174,7 @@ func mappingCFDictToMap(dict CFDict) map[string]int {
 		values := make([]C.CFTypeRef, count)
 		C.CFDictionaryGetKeysAndValues(cfDict, (*unsafe.Pointer)(unsafe.Pointer(&keys[0])), (*unsafe.Pointer)(unsafe.Pointer(&values[0])))
 		result = make(map[string]int, count)
-		for i := C.CFIndex(0); i < count; i++ {
+		for i := range count {
 			result[mappingCFStringToString(C.CFStringRef(keys[i]))] = mappingCFNumberLongToInt(C.CFNumberRef(values[i]))
 		}
 	}

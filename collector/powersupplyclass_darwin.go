@@ -285,7 +285,7 @@ func getPowerSourceList() ([]*C.struct_macos_powersupply, error) {
 	}
 
 	ret := make([]*C.struct_macos_powersupply, size)
-	for i := C.CFIndex(0); i < size; i++ {
+	for i := range size {
 		ps, err := C.CFArrayGetValueAtIndex(psList, i)
 		if err != nil {
 			return nil, err
