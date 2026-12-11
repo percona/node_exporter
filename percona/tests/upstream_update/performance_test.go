@@ -32,8 +32,10 @@ const (
 	scrapesCount = 50
 )
 
-var doRun = flag.Bool("doRun", false, "")
-var url = flag.String("url", "", "")
+var (
+	doRun = flag.Bool("doRun", false, "")
+	url   = flag.String("url", "", "")
+)
 
 type StatsData struct {
 	meanMs     float64
@@ -75,12 +77,12 @@ func calculatePerc(base, updated float64) float64 {
 	return diffPerc
 }
 
-func doTestStats(t *testing.T, cnt int, size int, fileName string) *StatsData {
+func doTestStats(t *testing.T, cnt, size int, fileName string) *StatsData {
 	var durations []float64
 	var hwms []float64
 	var datas []float64
 
-	for i := 0; i < cnt; i++ {
+	for range cnt {
 		d, hwm, data, err := doTest(size, fileName)
 		if !assert.NoError(t, err) {
 			return nil
@@ -142,7 +144,7 @@ func doTest(iterations int, fileName string) (cpu, hwm, data int64, _ error) {
 
 	total1 := getCPUTime(cmd.Process.Pid)
 
-	for i := 0; i < iterations; i++ {
+	for i := range iterations {
 		_, err = tryGetMetrics(port)
 		if err != nil {
 			return 0, 0, 0, fmt.Errorf("failed to perform test iteration %d.%s: %w", i, collectOutput(), err)
@@ -169,9 +171,9 @@ func getCPUMem(pid int) (hwm, data int64) {
 		return 0, 0
 	}
 
-	lines := strings.Split(string(contents), "\n")
+	lines := strings.SplitSeq(string(contents), "\n")
 
-	for _, v := range lines {
+	for v := range lines {
 		if strings.HasPrefix(v, "VmHWM") {
 			val := strings.ReplaceAll(strings.ReplaceAll(strings.Split(v, ":\t")[1], " kB", ""), " ", "")
 			hwm, _ = strconv.ParseInt(val, 10, 64)
@@ -192,8 +194,8 @@ func getCPUTime(pid int) (total int64) {
 	if err != nil {
 		return
 	}
-	lines := strings.Split(string(contents), "\n")
-	for _, line := range lines {
+	lines := strings.SplitSeq(string(contents), "\n")
+	for line := range lines {
 		fields := strings.Fields(line)
 		numFields := len(fields)
 		if numFields > 3 {
