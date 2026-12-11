@@ -12,35 +12,119 @@
 // limitations under the License.
 
 //go:build !nofilesystem
-// +build !nofilesystem
 
 package collector
 
 import (
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/alecthomas/kingpin/v2"
-	"github.com/go-kit/log"
+
+	"github.com/prometheus/procfs"
 )
 
 func Test_parseFilesystemLabelsError(t *testing.T) {
 	tests := []struct {
 		name string
-		in   string
+		in   []*procfs.MountInfo
 	}{
 		{
-			name: "too few fields",
-			in:   "hello world",
+			name: "malformed Major:Minor",
+			in: []*procfs.MountInfo{
+				{
+					MajorMinorVer: "nope",
+				},
+			},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if _, err := parseFilesystemLabels(strings.NewReader(tt.in)); err == nil {
+			if _, err := parseFilesystemLabels(tt.in); err == nil {
 				t.Fatal("expected an error, but none occurred")
 			}
 		})
+	}
+}
+
+func Test_parseFilesystemLabelsSanitizesInvalidUTF8(t *testing.T) {
+	in := []*procfs.MountInfo{
+		{
+			MajorMinorVer: "0:0",
+			Source:        "/dev/sd\xe9",
+			MountPoint:    "/mnt/cass\xe9",
+			FSType:        "ext\xe9",
+		},
+	}
+
+	got, err := parseFilesystemLabels(in)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("expected 1 filesystem, got %d", len(got))
+	}
+
+	for name, value := range map[string]string{
+		"device":     got[0].device,
+		"mountPoint": got[0].mountPoint,
+		"fsType":     got[0].fsType,
+	} {
+		if !utf8.ValidString(value) {
+			t.Errorf("expected %s to be valid UTF-8, got %q", name, value)
+		}
+	}
+}
+
+func Test_isFilesystemReadOnly(t *testing.T) {
+	tests := map[string]struct {
+		labels   filesystemLabels
+		expected bool
+	}{
+		"/media/volume1": {
+			labels: filesystemLabels{
+				mountOptions: "rw,nosuid,nodev,noexec,relatime",
+				superOptions: "rw,devices",
+			},
+			expected: false,
+		},
+		"/media/volume2": {
+			labels: filesystemLabels{
+				mountOptions: "ro,relatime",
+				superOptions: "rw,fd=22,pgrp=1,timeout=300,minproto=5,maxproto=5,direct",
+			}, expected: true,
+		},
+		"/media/volume3": {
+			labels: filesystemLabels{
+				mountOptions: "rw,user_id=1000,group_id=1000",
+				superOptions: "ro",
+			}, expected: true,
+		},
+		"/media/volume4": {
+			labels: filesystemLabels{
+				mountOptions: "ro,nosuid,noexec",
+				superOptions: "ro,nodev",
+			}, expected: true,
+		},
+		"/media/volume5": {
+			labels: filesystemLabels{
+				mountOptions: "rw,user_id=1000,group_id=1000",
+				superOptions: "emergency_ro",
+			}, expected: true,
+		},
+	}
+
+	for _, tt := range tests {
+		if got := isFilesystemReadOnly(tt.labels); got != tt.expected {
+			t.Errorf("Expected %t, got %t", tt.expected, got)
+		}
 	}
 }
 
@@ -80,16 +164,25 @@ func TestMountPointDetails(t *testing.T) {
 		"/run/user/1000/gvfs":             "",
 		"/var/lib/kubelet/plugins/kubernetes.io/vsphere-volume/mounts/[vsanDatastore] bafb9e5a-8856-7e6c-699c-801844e77a4a/kubernetes-dynamic-pvc-3eba5bba-48a3-11e8-89ab-005056b92113.vmdk": "",
 		"/var/lib/kubelet/plugins/kubernetes.io/vsphere-volume/mounts/[vsanDatastore]	bafb9e5a-8856-7e6c-699c-801844e77a4a/kubernetes-dynamic-pvc-3eba5bba-48a3-11e8-89ab-005056b92113.vmdk": "",
+		"/var/lib/containers/storage/overlay": "",
 	}
 
-	filesystems, err := mountPointDetails(log.NewNopLogger())
+	filesystems, err := mountPointDetails(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Log(err)
 	}
 
+	foundSet := map[string]bool{}
 	for _, fs := range filesystems {
 		if _, ok := expected[fs.mountPoint]; !ok {
 			t.Errorf("Got unexpected %s", fs.mountPoint)
+		}
+		foundSet[fs.mountPoint] = true
+	}
+
+	for mountPoint := range expected {
+		if _, ok := foundSet[mountPoint]; !ok {
+			t.Errorf("Expected %s, got nothing", mountPoint)
 		}
 	}
 }
@@ -103,7 +196,7 @@ func TestMountsFallback(t *testing.T) {
 		"/": "",
 	}
 
-	filesystems, err := mountPointDetails(log.NewNopLogger())
+	filesystems, err := mountPointDetails(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Log(err)
 	}
@@ -112,6 +205,88 @@ func TestMountsFallback(t *testing.T) {
 		if _, ok := expected[fs.mountPoint]; !ok {
 			t.Errorf("Got unexpected %s", fs.mountPoint)
 		}
+	}
+}
+
+func TestMountOptionsString(t *testing.T) {
+	tests := []struct {
+		name      string
+		input     map[string]string
+		wantParts []string
+	}{
+		{
+			name:      "single flag option",
+			input:     map[string]string{"ro": ""},
+			wantParts: []string{"ro"},
+		},
+		{
+			name:      "single key=value option",
+			input:     map[string]string{"errors": "remount-ro"},
+			wantParts: []string{"errors=remount-ro"},
+		},
+		{
+			name:      "multiple options including ro",
+			input:     map[string]string{"ro": "", "relatime": "", "errors": "remount-ro"},
+			wantParts: []string{"errors=remount-ro", "relatime", "ro"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := mountOptionsString(tt.input)
+			parts := strings.Split(result, ",")
+			sort.Strings(parts)
+			sort.Strings(tt.wantParts)
+			if len(parts) != len(tt.wantParts) {
+				t.Fatalf("mountOptionsString(%v) = %q, got %d parts, want %d", tt.input, result, len(parts), len(tt.wantParts))
+			}
+			for i := range parts {
+				if parts[i] != tt.wantParts[i] {
+					t.Errorf("mountOptionsString(%v) = %q, sorted part[%d] = %q, want %q", tt.input, result, i, parts[i], tt.wantParts[i])
+				}
+			}
+		})
+	}
+}
+
+func TestMountOptionsStringReadOnlyDetection(t *testing.T) {
+	tests := []struct {
+		name         string
+		mountOptions map[string]string
+		superOptions map[string]string
+		wantReadOnly bool
+	}{
+		{
+			name:         "ro among multiple mount options (ZFS / remount-ro scenario)",
+			mountOptions: map[string]string{"ro": "", "relatime": "", "errors": "remount-ro"},
+			superOptions: map[string]string{"rw": ""},
+			wantReadOnly: true,
+		},
+		{
+			name:         "ro in super options only",
+			mountOptions: map[string]string{"rw": "", "relatime": ""},
+			superOptions: map[string]string{"ro": "", "user_id": "1000"},
+			wantReadOnly: true,
+		},
+		{
+			name:         "no ro anywhere",
+			mountOptions: map[string]string{"rw": "", "nosuid": "", "nodev": ""},
+			superOptions: map[string]string{"rw": ""},
+			wantReadOnly: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			labels := filesystemLabels{
+				mountOptions: mountOptionsString(tt.mountOptions),
+				superOptions: mountOptionsString(tt.superOptions),
+			}
+			if got := isFilesystemReadOnly(labels); got != tt.wantReadOnly {
+				t.Errorf("isFilesystemReadOnly(%+v) = %v, want %v (mountOptions=%q superOptions=%q)",
+					tt, got, tt.wantReadOnly, labels.mountOptions, labels.superOptions)
+			}
+		})
 	}
 }
 
@@ -131,7 +306,7 @@ func TestPathRootfs(t *testing.T) {
 		"/sys/fs/cgroup": "",
 	}
 
-	filesystems, err := mountPointDetails(log.NewNopLogger())
+	filesystems, err := mountPointDetails(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Log(err)
 	}
@@ -144,7 +319,12 @@ func TestPathRootfs(t *testing.T) {
 }
 
 func TestProcMountsPathOverride(t *testing.T) {
-	// Save and restore flag values so changes don't leak into other tests.
+	mountsFile := filepath.Join(t.TempDir(), "mounts")
+	mounts := "rootfs / rootfs rw 0 0\n/dev/sda1 /mnt/with\\040space ext4 ro,relatime,errors=remount-ro 0 0\n"
+	if err := os.WriteFile(mountsFile, []byte(mounts), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	priorProcMountsPath := *procMountsPath
 	priorProcPath := *procPath
 	t.Cleanup(func() {
@@ -154,31 +334,61 @@ func TestProcMountsPathOverride(t *testing.T) {
 		})
 	})
 
-	// --path.procfs points to fixtures with 25+ mount points,
-	// but --collector.filesystem.proc-mounts-path overrides to a file with only 1 mount.
+	// ./fixtures/proc has many mount points; the override file has two.
 	_, err := kingpin.CommandLine.Parse([]string{
 		"--path.procfs", "./fixtures/proc",
-		"--collector.filesystem.proc-mounts-path", "./fixtures_hidepid/proc/mounts",
+		"--collector.filesystem.proc-mounts-path", mountsFile,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	expected := map[string]string{
-		"/": "",
-	}
-
-	filesystems, err := mountPointDetails(log.NewNopLogger())
+	filesystems, err := mountPointDetails(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if len(filesystems) != len(expected) {
-		t.Errorf("expected %d mounts, got %d", len(expected), len(filesystems))
+	expected := []filesystemLabels{
+		{device: "rootfs", mountPoint: "/", fsType: "rootfs", mountOptions: "rw", major: "0", minor: "0"},
+		{device: "/dev/sda1", mountPoint: "/mnt/with space", fsType: "ext4", major: "0", minor: "0"},
 	}
-	for _, fs := range filesystems {
-		if _, ok := expected[fs.mountPoint]; !ok {
-			t.Errorf("Got unexpected %s", fs.mountPoint)
+	if len(filesystems) != len(expected) {
+		t.Fatalf("expected %d mounts, got %d", len(expected), len(filesystems))
+	}
+	for i, want := range expected {
+		got := filesystems[i]
+		if got.device != want.device || got.mountPoint != want.mountPoint || got.fsType != want.fsType ||
+			got.major != want.major || got.minor != want.minor {
+			t.Errorf("mount %d: got %+v, want %+v", i, got, want)
 		}
+	}
+	if filesystems[0].mountOptions != "rw" || isFilesystemReadOnly(filesystems[0]) {
+		t.Errorf("expected / to be read-write, got options %q", filesystems[0].mountOptions)
+	}
+	if !isFilesystemReadOnly(filesystems[1]) {
+		t.Errorf("expected /mnt/with space to be read-only, got options %q", filesystems[1].mountOptions)
+	}
+}
+
+func TestProcMountsPathOverrideMissingFile(t *testing.T) {
+	priorProcMountsPath := *procMountsPath
+	priorProcPath := *procPath
+	t.Cleanup(func() {
+		_, _ = kingpin.CommandLine.Parse([]string{
+			"--path.procfs", priorProcPath,
+			"--collector.filesystem.proc-mounts-path", priorProcMountsPath,
+		})
+	})
+
+	_, err := kingpin.CommandLine.Parse([]string{
+		"--path.procfs", "./fixtures/proc",
+		"--collector.filesystem.proc-mounts-path", filepath.Join(t.TempDir(), "missing"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := mountPointDetails(slog.New(slog.NewTextHandler(io.Discard, nil))); err == nil {
+		t.Fatal("expected an error for a missing override file, got none")
 	}
 }
