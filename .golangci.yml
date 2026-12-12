@@ -3,13 +3,11 @@ linters:
   enable:
     - depguard
     - misspell
+    - modernize
     - revive
   disable:
     - unused
   settings:
-    govet:
-      disable:
-        - buildtag
     depguard:
       rules:
         no_exec_policy:
@@ -19,9 +17,9 @@ linters:
             - pkg: os/exec
               desc: Using os/exec to run sub processes it not allowed by policy
     errcheck:
+      # Used in HTTP handlers, any error is handled by the server itself.
       exclude-functions:
         - (net/http.ResponseWriter).Write
-        - (github.com/go-kit/log.Logger).Log
     revive:
       rules:
         - name: unused-parameter
@@ -37,16 +35,15 @@ linters:
     rules:
       - linters:
           - errcheck
-          - staticcheck
         path: _test.go
-    paths:
-      - third_party$
-      - builtin$
-      - examples$
 formatters:
-  exclusions:
-    generated: lax
-    paths:
-      - third_party$
-      - builtin$
-      - examples$
+  enable:
+    - gofumpt
+    - goimports
+  settings:
+    gofumpt:
+      extra:
+        group-params: true
+    goimports:
+      local-prefixes:
+        - github.com/prometheus/node_exporter

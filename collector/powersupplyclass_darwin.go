@@ -12,7 +12,6 @@
 // limitations under the License.
 
 //go:build !nopowersupplyclass
-// +build !nopowersupplyclass
 
 package collector
 
@@ -286,13 +285,13 @@ func getPowerSourceList() ([]*C.struct_macos_powersupply, error) {
 	}
 
 	ret := make([]*C.struct_macos_powersupply, size)
-	for i := C.CFIndex(0); i < size; i++ {
+	for i := range size {
 		ps, err := C.CFArrayGetValueAtIndex(psList, i)
 		if err != nil {
 			return nil, err
 		}
 
-		dict, err := C.IOPSGetPowerSourceDescription(infos, (C.CFTypeRef)(ps))
+		dict, err := C.IOPSGetPowerSourceDescription(infos, C.CFTypeRef(ps))
 		if err != nil {
 			return nil, err
 		}
@@ -374,7 +373,7 @@ func convertValue(value *C.int) *float64 {
 	}
 
 	ret := new(float64)
-	*ret = (float64)(*value)
+	*ret = float64(*value)
 	return ret
 }
 

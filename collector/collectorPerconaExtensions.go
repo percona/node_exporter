@@ -14,33 +14,9 @@
 // Package collector includes all individual collectors to gather and export system metrics.
 package collector
 
-import (
-	"fmt"
+import "log/slog"
 
-	kingpin "github.com/alecthomas/kingpin/v2"
-	log "github.com/go-kit/log"
-)
-
-func RegisterCollectorPublic(collector string, isDefaultEnabled bool, factory func(logger log.Logger) (Collector, error)) {
+// RegisterCollectorPublic registers a collector defined outside this package.
+func RegisterCollectorPublic(collector string, isDefaultEnabled bool, factory func(logger *slog.Logger) (Collector, error)) {
 	registerCollector(collector, isDefaultEnabled, factory)
-}
-
-func ReplaceCollector(collector string, isDefaultEnabled bool, factory func(logger log.Logger) (Collector, error)) {
-	delete(factories, collector)
-	/*var helpDefaultState string
-	if isDefaultEnabled {
-		helpDefaultState = "enabled"
-	} else {
-		helpDefaultState = "disabled"
-	}*/
-
-	flagName := fmt.Sprintf("collector.%s", collector)
-	//flagHelp := fmt.Sprintf("Enable the %s collector (default: %s).", collector, helpDefaultState)
-	defaultValue := fmt.Sprintf("%v", isDefaultEnabled)
-	flagModel := kingpin.CommandLine.GetFlag(flagName)
-
-	flag := flagModel.Default(defaultValue).Action(collectorFlagAction(collector)).Bool()
-	collectorState[collector] = flag
-
-	factories[collector] = factory
 }
