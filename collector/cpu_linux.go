@@ -359,6 +359,10 @@ func (c *cpuCollector) updateOnline(ch chan<- prometheus.Metric) error {
 	if err != nil {
 		return err
 	}
+	// No-op if sysfs lists no CPUs, e.g. when it is not mounted or is masked.
+	if len(cpus) == 0 {
+		return nil
+	}
 	// No-op if the system does not support CPU online stats.
 	cpu0 := cpus[0]
 	if _, err := cpu0.Online(); err != nil && errors.Is(err, os.ErrNotExist) {

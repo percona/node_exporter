@@ -18,10 +18,14 @@ package collector
 import (
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/procfs"
+	"github.com/prometheus/procfs/sysfs"
 )
 
 func copyStats(d, s map[int64]procfs.CPUStat) {
@@ -201,5 +205,40 @@ func TestCPUOffline(t *testing.T) {
 	got = c.cpuStats
 	if !reflect.DeepEqual(want, got) {
 		t.Fatalf("should have %v CPU Stat: got %v", want, got)
+	}
+}
+
+func TestCPUOnlineWithoutSysfsCPUs(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		dirs []string
+	}{
+		{name: "empty cpu directory", dirs: []string{"devices/system/cpu"}},
+		{name: "sysfs not mounted"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sysPath := t.TempDir()
+			for _, d := range tc.dirs {
+				if err := os.MkdirAll(filepath.Join(sysPath, d), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			fs, err := sysfs.NewFS(sysPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := &cpuCollector{
+				sysfs:  fs,
+				logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+			}
+
+			ch := make(chan prometheus.Metric, 1)
+			if err := c.updateOnline(ch); err != nil {
+				t.Fatalf("updateOnline() returned error: %v", err)
+			}
+			if got := len(ch); got != 0 {
+				t.Fatalf("updateOnline() emitted %d metrics, want 0", got)
+			}
+		})
 	}
 }
