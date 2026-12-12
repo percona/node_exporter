@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [master, 'release-*']
+    branches: [main, 'release-*']
     tags: ['v*']
 
 permissions:
@@ -120,7 +120,7 @@ jobs:
     permissions:
       packages: write
     needs: [test_go, test_go_arm, build]
-    if: github.event_name == 'push' && github.event.ref == 'refs/heads/master'
+    if: github.event_name == 'push' && github.event.ref == 'refs/heads/main'
     steps:
       - uses: prometheus/promci/publish_main@872d318d090d73df349cb6ed90aadd072ca478f7 # v0.10.0
         with:
