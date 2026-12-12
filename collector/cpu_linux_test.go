@@ -217,6 +217,7 @@ func TestCPUOnlineWithoutSysfsCPUs(t *testing.T) {
 		{name: "sysfs not mounted"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			// Git does not track empty directories, so this test builds its sysfs tree at run time.
 			sysPath := t.TempDir()
 			for _, d := range tc.dirs {
 				if err := os.MkdirAll(filepath.Join(sysPath, d), 0o755); err != nil {

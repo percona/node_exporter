@@ -319,12 +319,6 @@ func TestPathRootfs(t *testing.T) {
 }
 
 func TestProcMountsPathOverride(t *testing.T) {
-	mountsFile := filepath.Join(t.TempDir(), "mounts")
-	mounts := "rootfs / rootfs rw 0 0\n/dev/sda1 /mnt/with\\040space ext4 ro,relatime,errors=remount-ro 0 0\n"
-	if err := os.WriteFile(mountsFile, []byte(mounts), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
 	priorProcMountsPath := *procMountsPath
 	priorProcPath := *procPath
 	t.Cleanup(func() {
@@ -337,7 +331,7 @@ func TestProcMountsPathOverride(t *testing.T) {
 	// ./fixtures/proc has many mount points; the override file has two.
 	_, err := kingpin.CommandLine.Parse([]string{
 		"--path.procfs", "./fixtures/proc",
-		"--collector.filesystem.proc-mounts-path", mountsFile,
+		"--collector.filesystem.proc-mounts-path", "./fixtures_proc_mounts/mounts",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -382,7 +376,7 @@ func TestProcMountsPathOverrideMissingFile(t *testing.T) {
 
 	_, err := kingpin.CommandLine.Parse([]string{
 		"--path.procfs", "./fixtures/proc",
-		"--collector.filesystem.proc-mounts-path", filepath.Join(t.TempDir(), "missing"),
+		"--collector.filesystem.proc-mounts-path", "./fixtures_proc_mounts/missing",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -394,16 +388,11 @@ func TestProcMountsPathOverrideMissingFile(t *testing.T) {
 }
 
 func TestProcMountsPathOverrideEmergencyRO(t *testing.T) {
-	mountsFile := filepath.Join(t.TempDir(), "mounts")
-	if err := os.WriteFile(mountsFile, []byte("/dev/sda1 /data ext4 rw,relatime,emergency_ro 0 0\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
 	priorProcMountsPath := *procMountsPath
 	t.Cleanup(func() {
 		_, _ = kingpin.CommandLine.Parse([]string{"--collector.filesystem.proc-mounts-path", priorProcMountsPath})
 	})
-	if _, err := kingpin.CommandLine.Parse([]string{"--collector.filesystem.proc-mounts-path", mountsFile}); err != nil {
+	if _, err := kingpin.CommandLine.Parse([]string{"--collector.filesystem.proc-mounts-path", "./fixtures_proc_mounts/emergency_ro_mounts"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -420,6 +409,7 @@ func TestMountPointDetailsPermissionFallback(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root bypasses file permissions")
 	}
+	// An unreadable file cannot be checked in, so this test builds its procfs tree at run time.
 	procDir := t.TempDir()
 	for _, dir := range []string{"1", "self"} {
 		if err := os.Mkdir(filepath.Join(procDir, dir), 0o755); err != nil {

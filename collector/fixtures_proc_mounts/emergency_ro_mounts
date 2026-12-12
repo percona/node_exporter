@@ -1,0 +1,1 @@
+/dev/sda1 /data ext4 rw,relatime,emergency_ro 0 0
