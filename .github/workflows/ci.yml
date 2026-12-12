@@ -120,7 +120,7 @@ jobs:
     permissions:
       packages: write
     needs: [test_go, test_go_arm, build]
-    if: github.event_name == 'push' && github.event.ref == 'refs/heads/main'
+    if: github.repository_owner == 'prometheus' && github.event_name == 'push' && github.event.ref == 'refs/heads/main'
     steps:
       - uses: prometheus/promci/publish_main@872d318d090d73df349cb6ed90aadd072ca478f7 # v0.10.0
         with:
@@ -137,7 +137,7 @@ jobs:
       contents: write
       packages: write
     needs: [test_go, test_go_arm, build]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.repository_owner == 'prometheus' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     steps:
       - uses: prometheus/promci/publish_release@872d318d090d73df349cb6ed90aadd072ca478f7 # v0.10.0
         with:
