@@ -392,3 +392,62 @@ func TestProcMountsPathOverrideMissingFile(t *testing.T) {
 		t.Fatal("expected an error for a missing override file, got none")
 	}
 }
+
+func TestProcMountsPathOverrideEmergencyRO(t *testing.T) {
+	mountsFile := filepath.Join(t.TempDir(), "mounts")
+	if err := os.WriteFile(mountsFile, []byte("/dev/sda1 /data ext4 rw,relatime,emergency_ro 0 0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	priorProcMountsPath := *procMountsPath
+	t.Cleanup(func() {
+		_, _ = kingpin.CommandLine.Parse([]string{"--collector.filesystem.proc-mounts-path", priorProcMountsPath})
+	})
+	if _, err := kingpin.CommandLine.Parse([]string{"--collector.filesystem.proc-mounts-path", mountsFile}); err != nil {
+		t.Fatal(err)
+	}
+
+	filesystems, err := mountPointDetails(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(filesystems) != 1 || !isFilesystemReadOnly(filesystems[0]) {
+		t.Errorf("expected /data to be read-only, got %+v", filesystems)
+	}
+}
+
+func TestMountPointDetailsPermissionFallback(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses file permissions")
+	}
+	procDir := t.TempDir()
+	for _, dir := range []string{"1", "self"} {
+		if err := os.Mkdir(filepath.Join(procDir, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		mountInfo := "1 0 8:1 / / rw - ext4 /dev/" + dir + " rw\n"
+		if err := os.WriteFile(filepath.Join(procDir, dir, "mountinfo"), []byte(mountInfo), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// hidepid=noaccess makes /proc/1 inaccessible rather than invisible.
+	if err := os.Chmod(filepath.Join(procDir, "1", "mountinfo"), 0); err != nil {
+		t.Fatal(err)
+	}
+
+	priorProcPath := *procPath
+	t.Cleanup(func() {
+		_, _ = kingpin.CommandLine.Parse([]string{"--path.procfs", priorProcPath})
+	})
+	if _, err := kingpin.CommandLine.Parse([]string{"--path.procfs", procDir}); err != nil {
+		t.Fatal(err)
+	}
+
+	filesystems, err := mountPointDetails(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(filesystems) != 1 || filesystems[0].device != "/dev/self" {
+		t.Errorf("expected fallback to self mounts, got %+v", filesystems)
+	}
+}

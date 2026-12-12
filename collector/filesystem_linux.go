@@ -198,8 +198,9 @@ func mountPointDetails(logger *slog.Logger) ([]filesystemLabels, error) {
 		return nil, fmt.Errorf("failed to open procfs: %w", err)
 	}
 	mountInfo, err := fs.GetProcMounts(1)
-	if errors.Is(err, os.ErrNotExist) {
-		// Fallback to `/proc/self/mountinfo` if `/proc/1/mountinfo` is missing due hidepid.
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) {
+		// Fallback to `/proc/self/mountinfo` if `/proc/1/mountinfo` is hidden
+		// (hidepid=invisible) or not accessible (hidepid=noaccess).
 		logger.Debug("Reading root mounts failed, falling back to self mounts", "err", err)
 		mountInfo, err = fs.GetMounts()
 	}
@@ -211,7 +212,8 @@ func mountPointDetails(logger *slog.Logger) ([]filesystemLabels, error) {
 }
 
 // readProcMounts parses a file in /proc/mounts format. Device numbers are not
-// available in that format, so they are reported as 0:0.
+// available in that format, so they are reported as 0:0. Its options field
+// mixes mount and superblock options, so it is used for both.
 func readProcMounts(path string) ([]*procfs.MountInfo, error) {
 	file, err := os.Open(path)
 	if err != nil {
@@ -237,6 +239,7 @@ func readProcMounts(path string) ([]*procfs.MountInfo, error) {
 			MajorMinorVer: "0:0",
 			MountPoint:    parts[1],
 			Options:       options,
+			SuperOptions:  options,
 			FSType:        parts[2],
 			Source:        parts[0],
 		})
