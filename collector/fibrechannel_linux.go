@@ -12,18 +12,15 @@
 // limitations under the License.
 
 //go:build !nofibrechannel
-// +build !nofibrechannel
 
 package collector
 
 import (
 	"fmt"
+	"log/slog"
 	"os"
 
-	"github.com/go-kit/log"
-	"github.com/go-kit/log/level"
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/prometheus/node_exporter/collector/utils"
 	"github.com/prometheus/procfs/sysfs"
 )
 
@@ -32,7 +29,7 @@ const maxUint64 = ^uint64(0)
 type fibrechannelCollector struct {
 	fs          sysfs.FS
 	metricDescs map[string]*prometheus.Desc
-	logger      log.Logger
+	logger      *slog.Logger
 	subsystem   string
 }
 
@@ -41,7 +38,7 @@ func init() {
 }
 
 // NewFibreChannelCollector returns a new Collector exposing FibreChannel stats.
-func NewFibreChannelCollector(logger log.Logger) (Collector, error) {
+func NewFibreChannelCollector(logger *slog.Logger) (Collector, error) {
 	var i fibrechannelCollector
 	var err error
 
@@ -99,7 +96,7 @@ func (c *fibrechannelCollector) Update(ch chan<- prometheus.Metric) error {
 	hosts, err := c.fs.FibreChannelClass()
 	if err != nil {
 		if os.IsNotExist(err) {
-			level.Debug(c.logger).Log("msg", "fibrechannel statistics not found, skipping")
+			c.logger.Debug("fibrechannel statistics not found, skipping")
 			return ErrNoData
 		}
 		return fmt.Errorf("error obtaining FibreChannel class info: %s", err)
@@ -115,7 +112,7 @@ func (c *fibrechannelCollector) Update(ch chan<- prometheus.Metric) error {
 		infoValue := 1.0
 
 		// First push the Host values
-		ch <- prometheus.MustNewConstMetric(infoDesc, prometheus.GaugeValue, infoValue, utils.SafeDereference(
+		ch <- prometheus.MustNewConstMetric(infoDesc, prometheus.GaugeValue, infoValue, SafeDereference(
 			host.Name,
 			host.Speed,
 			host.PortState,
@@ -130,7 +127,49 @@ func (c *fibrechannelCollector) Update(ch chan<- prometheus.Metric) error {
 		)...)
 
 		// Then the counters
-		// Note: `procfs` guarantees these a safe dereference for these counters.
+		// Note: These are not guaranteed to exist in the filesystem
+		if host.Counters.DumpedFrames == nil {
+			host.Counters.DumpedFrames = new(uint64)
+		}
+		if host.Counters.ErrorFrames == nil {
+			host.Counters.ErrorFrames = new(uint64)
+		}
+		if host.Counters.InvalidCRCCount == nil {
+			host.Counters.InvalidCRCCount = new(uint64)
+		}
+		if host.Counters.RXFrames == nil {
+			host.Counters.RXFrames = new(uint64)
+		}
+		if host.Counters.RXWords == nil {
+			host.Counters.RXWords = new(uint64)
+		}
+		if host.Counters.TXFrames == nil {
+			host.Counters.TXFrames = new(uint64)
+		}
+		if host.Counters.TXWords == nil {
+			host.Counters.TXWords = new(uint64)
+		}
+		if host.Counters.SecondsSinceLastReset == nil {
+			host.Counters.SecondsSinceLastReset = new(uint64)
+		}
+		if host.Counters.InvalidTXWordCount == nil {
+			host.Counters.InvalidTXWordCount = new(uint64)
+		}
+		if host.Counters.LinkFailureCount == nil {
+			host.Counters.LinkFailureCount = new(uint64)
+		}
+		if host.Counters.LossOfSyncCount == nil {
+			host.Counters.LossOfSyncCount = new(uint64)
+		}
+		if host.Counters.LossOfSignalCount == nil {
+			host.Counters.LossOfSignalCount = new(uint64)
+		}
+		if host.Counters.NosCount == nil {
+			host.Counters.NosCount = new(uint64)
+		}
+		if host.Counters.FCPPacketAborts == nil {
+			host.Counters.FCPPacketAborts = new(uint64)
+		}
 		c.pushCounter(ch, "dumped_frames_total", *host.Counters.DumpedFrames, *host.Name)
 		c.pushCounter(ch, "error_frames_total", *host.Counters.ErrorFrames, *host.Name)
 		c.pushCounter(ch, "invalid_crc_total", *host.Counters.InvalidCRCCount, *host.Name)

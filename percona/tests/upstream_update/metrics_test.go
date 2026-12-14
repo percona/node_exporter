@@ -17,14 +17,17 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
 )
 
-var dumpMetricsFlag = flag.Bool("dumpMetrics", false, "")
-var printExtraMetrics = flag.Bool("extraMetrics", false, "")
-var printMultipleLabels = flag.Bool("multipleLabels", false, "")
+var (
+	dumpMetricsFlag     = flag.Bool("dumpMetrics", false, "")
+	printExtraMetrics   = flag.Bool("extraMetrics", false, "")
+	printMultipleLabels = flag.Bool("multipleLabels", false, "")
+)
 
 type Metric struct {
 	name   string
@@ -115,9 +118,11 @@ func TestDumpMetrics(t *testing.T) {
 	dumpMetricsInfo(oldMetricsCollection, newMetricsCollection)
 }
 
-const highResolutionEndpoint = "metrics?collect%5B%5D=buddyinfo&collect%5B%5D=cpu&collect%5B%5D=diskstats&collect%5B%5D=filefd&collect%5B%5D=filesystem&collect%5B%5D=loadavg&collect%5B%5D=meminfo&collect%5B%5D=meminfo_numa&collect%5B%5D=netdev&collect%5B%5D=netstat&collect%5B%5D=processes&collect%5B%5D=standard.go&collect%5B%5D=standard.process&collect%5B%5D=stat&collect%5B%5D=textfile.hr&collect%5B%5D=time&collect%5B%5D=vmstat"
-const medResolutionEndpoint = "metrics?collect%5B%5D=hwmon&collect%5B%5D=textfile.mr"
-const lowResolutionEndpoint = "metrics?collect%5B%5D=bonding&collect%5B%5D=entropy&collect%5B%5D=textfile.lr&collect%5B%5D=uname"
+const (
+	highResolutionEndpoint = "metrics?collect%5B%5D=buddyinfo&collect%5B%5D=cpu&collect%5B%5D=diskstats&collect%5B%5D=filefd&collect%5B%5D=filesystem&collect%5B%5D=loadavg&collect%5B%5D=meminfo&collect%5B%5D=meminfo_numa&collect%5B%5D=netdev&collect%5B%5D=netstat&collect%5B%5D=processes&collect%5B%5D=standard.go&collect%5B%5D=standard.process&collect%5B%5D=stat&collect%5B%5D=textfile.hr&collect%5B%5D=time&collect%5B%5D=vmstat"
+	medResolutionEndpoint  = "metrics?collect%5B%5D=hwmon&collect%5B%5D=textfile.mr"
+	lowResolutionEndpoint  = "metrics?collect%5B%5D=bonding&collect%5B%5D=entropy&collect%5B%5D=textfile.lr&collect%5B%5D=uname"
+)
 
 func TestResolutionsMetricDuplicates(t *testing.T) {
 	if !getBool(doRun) {
@@ -318,7 +323,7 @@ func dumpMetricsWithMultipleLabelSets(newMetricsCollection MetricsCollection) {
 			for i := 0; !found && i < len(newMetricLabels); i++ {
 				lbl := newMetricLabels[i]
 
-				for j := 0; j < len(newMetricLabels); j++ {
+				for j := range newMetricLabels {
 					if i == j {
 						continue
 					}
@@ -393,20 +398,14 @@ func arrIsSubsetOf(a, b []string) bool {
 }
 
 func contains(s []string, e string) bool {
-	for _, a := range s {
-		if a == e {
-			return true
-		}
-	}
-
-	return false
+	return slices.Contains(s, e)
 }
 
 // groupByMetrics returns labels grouped by metric
 func groupByMetrics(metrics []Metric) map[string][]string {
 	mtr := make(map[string][]string)
 
-	for i := 0; i < len(metrics); i++ {
+	for i := range metrics {
 		metric := metrics[i]
 		if _, ok := mtr[metric.name]; ok {
 			labels := mtr[metric.name]
@@ -423,7 +422,7 @@ func groupByMetrics(metrics []Metric) map[string][]string {
 func parseMetrics(metrics []string) []Metric {
 	metricsLength := len(metrics)
 	metricsData := make([]Metric, 0, metricsLength)
-	for i := 0; i < metricsLength; i++ {
+	for i := range metricsLength {
 		metricRawStr := metrics[i]
 		if metricRawStr == "" || strings.HasPrefix(metricRawStr, "# ") {
 			continue
@@ -480,7 +479,7 @@ func dumpMetrics(oldMetrics, newMetrics MetricsCollection) {
 func getMetricNames(metrics []string) []string {
 	length := len(metrics)
 	ret := make([]string, length)
-	for i := 0; i < length; i++ {
+	for i := range length {
 		str := metrics[i]
 		if str == "" || strings.HasPrefix(str, "# ") {
 			ret[i] = str

@@ -1,0 +1,2 @@
+rootfs / rootfs rw 0 0
+/dev/sda1 /mnt/with\040space ext4 ro,relatime,errors=remount-ro 0 0

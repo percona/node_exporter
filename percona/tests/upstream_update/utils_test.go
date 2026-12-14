@@ -120,6 +120,7 @@ func stopExporter(cmd *exec.Cmd, collectOutput func() string) error {
 
 	return nil
 }
+
 func tryGetMetrics(port int) (string, error) {
 	return tryGetMetricsFrom(port, "metrics")
 }
@@ -135,7 +136,6 @@ func tryGetMetricsFrom(port int, endpoint string) (string, error) {
 	request.Header.Add("Accept-Encoding", "gzip")
 
 	response, err := client.Do(request)
-
 	if err != nil {
 		return "", fmt.Errorf("failed to get response from exporters web interface: %w", err)
 	}
