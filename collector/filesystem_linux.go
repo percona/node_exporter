@@ -17,7 +17,6 @@ package collector
 
 import (
 	"bufio"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -47,7 +46,7 @@ var statWorkerCount = kingpin.Flag("collector.filesystem.stat-workers",
 	Hidden().Default("4").Int()
 
 var procMountsPath = kingpin.Flag("collector.filesystem.proc-mounts-path",
-	"Override absolute path to mounts file. If set, disables the default /proc/1/mountinfo fallback logic.").
+	"Read mount points from this file, in /proc/mounts format (not mountinfo), instead of /proc/1/mountinfo. Disables the fallback to /proc/self/mountinfo.").
 	Default("").String()
 
 var (
@@ -124,6 +123,11 @@ func (c *filesystemCollector) processStat(labels filesystemLabels) filesystemSta
 
 	buf := new(unix.Statfs_t)
 	err := unix.Statfs(rootfsFilePath(labels.mountPoint), buf)
+	if err == nil && labels.major == "" && labels.minor == "" {
+		// Mounts read from --collector.filesystem.proc-mounts-path have no device
+		// numbers. Read them while the stuck mount watcher still covers this mount.
+		labels.major, labels.minor = mountPointDeviceNumbers(rootfsFilePath(labels.mountPoint))
+	}
 	stuckMountsMtx.Lock()
 	close(success)
 
@@ -190,7 +194,16 @@ func mountPointDetails(logger *slog.Logger) ([]filesystemLabels, error) {
 		if err != nil {
 			return nil, err
 		}
-		return parseFilesystemLabels(mountInfo)
+		filesystems, err := parseFilesystemLabels(mountInfo)
+		if err != nil {
+			return nil, err
+		}
+		// The 0:0 that readProcMounts sets only satisfies parseFilesystemLabels.
+		// Clear it so processStat reads the real device numbers.
+		for i := range filesystems {
+			filesystems[i].major, filesystems[i].minor = "", ""
+		}
+		return filesystems, nil
 	}
 
 	fs, err := procfs.NewFS(*procPath)
@@ -198,9 +211,10 @@ func mountPointDetails(logger *slog.Logger) ([]filesystemLabels, error) {
 		return nil, fmt.Errorf("failed to open procfs: %w", err)
 	}
 	mountInfo, err := fs.GetProcMounts(1)
-	if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) {
-		// Fallback to `/proc/self/mountinfo` if `/proc/1/mountinfo` is hidden
-		// (hidepid=invisible) or not accessible (hidepid=noaccess).
+	if err != nil {
+		// Fall back to `/proc/self/mountinfo` if `/proc/1/mountinfo` cannot be read
+		// or parsed, e.g. when it is hidden (hidepid=invisible) or not accessible
+		// (hidepid=noaccess).
 		logger.Debug("Reading root mounts failed, falling back to self mounts", "err", err)
 		mountInfo, err = fs.GetMounts()
 	}
@@ -212,7 +226,8 @@ func mountPointDetails(logger *slog.Logger) ([]filesystemLabels, error) {
 }
 
 // readProcMounts parses a file in /proc/mounts format. Device numbers are not
-// available in that format, so they are reported as 0:0. Its options field
+// available in that format, so they are set to 0:0; mountPointDetails clears
+// them and processStat reads them from each mount point. The options field
 // mixes mount and superblock options, so it is used for both.
 func readProcMounts(path string) ([]*procfs.MountInfo, error) {
 	file, err := os.Open(path)
@@ -227,6 +242,11 @@ func readProcMounts(path string) ([]*procfs.MountInfo, error) {
 		parts := strings.Fields(scanner.Text())
 		if len(parts) < 4 {
 			return nil, fmt.Errorf("malformed mount point information: %q", scanner.Text())
+		}
+		// /proc/mounts escapes whitespace inside fields, so its lines have at most
+		// six fields. More means another format, most likely mountinfo.
+		if len(parts) > 6 {
+			return nil, fmt.Errorf("%s is not in /proc/mounts format (is it a mountinfo file?): %q", path, scanner.Text())
 		}
 
 		options := map[string]string{}
@@ -245,6 +265,19 @@ func readProcMounts(path string) ([]*procfs.MountInfo, error) {
 		})
 	}
 	return mounts, scanner.Err()
+}
+
+// mountPointDeviceNumbers returns the major and minor numbers of the device of
+// the filesystem mounted at path: the values /proc/<pid>/mountinfo reports.
+// Both are empty if path cannot be stat'ed.
+func mountPointDeviceNumbers(path string) (major, minor string) {
+	var st unix.Stat_t
+	if err := unix.Stat(path, &st); err != nil {
+		return "", ""
+	}
+	// Dev is a uint32 on some 32-bit platforms.
+	dev := uint64(st.Dev)
+	return strconv.FormatUint(uint64(unix.Major(dev)), 10), strconv.FormatUint(uint64(unix.Minor(dev)), 10)
 }
 
 func parseFilesystemLabels(mountInfo []*procfs.MountInfo) ([]filesystemLabels, error) {

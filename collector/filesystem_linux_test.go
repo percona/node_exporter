@@ -21,11 +21,13 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
 	"github.com/alecthomas/kingpin/v2"
+	"golang.org/x/sys/unix"
 
 	"github.com/prometheus/procfs"
 )
@@ -342,9 +344,10 @@ func TestProcMountsPathOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// The /proc/mounts format has no device numbers; processStat fills them in.
 	expected := []filesystemLabels{
-		{device: "rootfs", mountPoint: "/", fsType: "rootfs", mountOptions: "rw", major: "0", minor: "0"},
-		{device: "/dev/sda1", mountPoint: "/mnt/with space", fsType: "ext4", major: "0", minor: "0"},
+		{device: "rootfs", mountPoint: "/", fsType: "rootfs", mountOptions: "rw"},
+		{device: "/dev/sda1", mountPoint: "/mnt/with space", fsType: "ext4"},
 	}
 	if len(filesystems) != len(expected) {
 		t.Fatalf("expected %d mounts, got %d", len(expected), len(filesystems))
@@ -402,6 +405,63 @@ func TestProcMountsPathOverrideEmergencyRO(t *testing.T) {
 	}
 	if len(filesystems) != 1 || !isFilesystemReadOnly(filesystems[0]) {
 		t.Errorf("expected /data to be read-only, got %+v", filesystems)
+	}
+}
+
+func TestProcMountsPathOverrideRejectsMountinfo(t *testing.T) {
+	priorProcMountsPath := *procMountsPath
+	t.Cleanup(func() {
+		_, _ = kingpin.CommandLine.Parse([]string{"--collector.filesystem.proc-mounts-path", priorProcMountsPath})
+	})
+	if _, err := kingpin.CommandLine.Parse([]string{"--collector.filesystem.proc-mounts-path", "./fixtures_proc_mounts/mountinfo"}); err != nil {
+		t.Fatal(err)
+	}
+
+	filesystems, err := mountPointDetails(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err == nil {
+		t.Fatalf("expected an error for a mountinfo file, got %+v", filesystems)
+	}
+	if !strings.Contains(err.Error(), "not in /proc/mounts format") {
+		t.Errorf("unexpected error: %v", err)
+	}
+}
+
+// processStat fills in the device numbers of mounts read from
+// --collector.filesystem.proc-mounts-path with mountPointDeviceNumbers. The
+// test calls that directly: processStat starts stuck mount watchers that keep
+// reading flags after it returns, which races with other tests parsing flags.
+func TestMountPointDeviceNumbers(t *testing.T) {
+	var st unix.Stat_t
+	if err := unix.Stat("/", &st); err != nil {
+		t.Fatal(err)
+	}
+	wantMajor := strconv.FormatUint(uint64(unix.Major(uint64(st.Dev))), 10)
+	wantMinor := strconv.FormatUint(uint64(unix.Minor(uint64(st.Dev))), 10)
+
+	if major, minor := mountPointDeviceNumbers("/"); major != wantMajor || minor != wantMinor {
+		t.Errorf("got device %s:%s, want %s:%s", major, minor, wantMajor, wantMinor)
+	}
+	if major, minor := mountPointDeviceNumbers("./fixtures_proc_mounts/missing"); major != "" || minor != "" {
+		t.Errorf("got device %s:%s for a missing path, want empty", major, minor)
+	}
+}
+
+func TestMountPointDetailsParseErrorFallback(t *testing.T) {
+	priorProcPath := *procPath
+	t.Cleanup(func() {
+		_, _ = kingpin.CommandLine.Parse([]string{"--path.procfs", priorProcPath})
+	})
+	// 1/mountinfo in this tree cannot be parsed; self/mountinfo can.
+	if _, err := kingpin.CommandLine.Parse([]string{"--path.procfs", "./fixtures_proc_mounts/proc_unparsable_pid1"}); err != nil {
+		t.Fatal(err)
+	}
+
+	filesystems, err := mountPointDetails(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(filesystems) != 1 || filesystems[0].device != "/dev/self" {
+		t.Errorf("expected fallback to self mounts, got %+v", filesystems)
 	}
 }
 
