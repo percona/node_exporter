@@ -14,7 +14,6 @@
 package perconacollector
 
 import (
-	"fmt"
 	"log/slog"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -24,14 +23,12 @@ import (
 )
 
 func init() {
-	fmt.Println("init standard")
 	cl.RegisterCollectorPublic("standard.go", false, NewStandardGoCollector)
 	cl.RegisterCollectorPublic("standard.process", false, NewStandardProcessCollector)
 }
 
 type standardGoCollector struct {
 	origin prometheus.Collector
-	logger *slog.Logger
 }
 
 // NewStandardGoCollector creates standard go collector.
