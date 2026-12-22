@@ -422,7 +422,7 @@ func (c *systemdCollector) collectSummaryMetrics(ch chan<- prometheus.Metric, su
 }
 
 func (c *systemdCollector) collectSystemState(conn *dbus.Conn, ch chan<- prometheus.Metric) error {
-	systemState, err := conn.GetManagerProperty("SystemState")
+	systemState, err := conn.GetManagerPropertyContext(context.TODO(), "SystemState")
 	if err != nil {
 		return fmt.Errorf("couldn't get system state: %w", err)
 	}
@@ -491,7 +491,7 @@ func filterUnits(units []unit, includePattern, excludePattern *regexp.Regexp, lo
 }
 
 func (c *systemdCollector) getSystemdVersion(conn *dbus.Conn) (float64, string) {
-	version, err := conn.GetManagerProperty("Version")
+	version, err := conn.GetManagerPropertyContext(context.TODO(), "Version")
 	if err != nil {
 		level.Debug(c.logger).Log("msg", "Unable to get systemd version property, defaulting to 0")
 		return 0, ""
