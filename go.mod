@@ -31,7 +31,7 @@ require (
 	github.com/safchain/ethtool v0.7.0
 	github.com/stretchr/testify v1.12.1
 	github.com/tklauser/go-sysconf v0.4.0
-	golang.org/x/sys v0.50.0
+	golang.org/x/sys v0.51.0
 	howett.net/plist v1.0.1
 )
 
