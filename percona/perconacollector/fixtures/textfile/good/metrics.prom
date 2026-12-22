@@ -1,0 +1,3 @@
+# HELP percona_test_metric A metric for testing the textfile collectors.
+# TYPE percona_test_metric gauge
+percona_test_metric{origin="fixture"} 1

@@ -12,16 +12,20 @@
 // limitations under the License.
 
 //go:build !nocpu
-// +build !nocpu
 
 package collector
 
 import (
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
-	"github.com/go-kit/log"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/procfs"
+	"github.com/prometheus/procfs/sysfs"
 )
 
 func copyStats(d, s map[int64]procfs.CPUStat) {
@@ -35,7 +39,7 @@ func makeTestCPUCollector(s map[int64]procfs.CPUStat) *cpuCollector {
 	dup := make(map[int64]procfs.CPUStat, len(s))
 	copyStats(dup, s)
 	return &cpuCollector{
-		logger:   log.NewNopLogger(),
+		logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
 		cpuStats: dup,
 	}
 }
@@ -53,7 +57,8 @@ func TestCPU(t *testing.T) {
 			Steal:     100.0,
 			Guest:     100.0,
 			GuestNice: 100.0,
-		}}
+		},
+	}
 
 	c := makeTestCPUCollector(firstCPUStat)
 	want := map[int64]procfs.CPUStat{
@@ -68,7 +73,8 @@ func TestCPU(t *testing.T) {
 			Steal:     101.0,
 			Guest:     101.0,
 			GuestNice: 101.0,
-		}}
+		},
+	}
 	c.updateCPUStats(want)
 	got := c.cpuStats
 	if !reflect.DeepEqual(want, got) {
@@ -88,7 +94,8 @@ func TestCPU(t *testing.T) {
 			Steal:     99.9,
 			Guest:     99.9,
 			GuestNice: 99.9,
-		}}
+		},
+	}
 	c.updateCPUStats(jumpBack)
 	got = c.cpuStats
 	if reflect.DeepEqual(jumpBack, got) {
@@ -108,7 +115,8 @@ func TestCPU(t *testing.T) {
 			Steal:     102.0,
 			Guest:     102.0,
 			GuestNice: 102.0,
-		}}
+		},
+	}
 	c.updateCPUStats(resetIdle)
 	got = c.cpuStats
 	if !reflect.DeepEqual(resetIdle, got) {
@@ -198,5 +206,40 @@ func TestCPUOffline(t *testing.T) {
 	if !reflect.DeepEqual(want, got) {
 		t.Fatalf("should have %v CPU Stat: got %v", want, got)
 	}
+}
 
+func TestCPUOnlineWithoutSysfsCPUs(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		dirs []string
+	}{
+		{name: "empty cpu directory", dirs: []string{"devices/system/cpu"}},
+		{name: "sysfs not mounted"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Git does not track empty directories, so this test builds its sysfs tree at run time.
+			sysPath := t.TempDir()
+			for _, d := range tc.dirs {
+				if err := os.MkdirAll(filepath.Join(sysPath, d), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			fs, err := sysfs.NewFS(sysPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := &cpuCollector{
+				sysfs:  fs,
+				logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+			}
+
+			ch := make(chan prometheus.Metric, 1)
+			if err := c.updateOnline(ch); err != nil {
+				t.Fatalf("updateOnline() returned error: %v", err)
+			}
+			if got := len(ch); got != 0 {
+				t.Fatalf("updateOnline() emitted %d metrics, want 0", got)
+			}
+		})
+	}
 }
