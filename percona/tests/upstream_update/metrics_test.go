@@ -486,10 +486,8 @@ func getMetricNames(metrics []string) []string {
 			continue
 		}
 
-		idx := strings.LastIndex(str, " ")
-		if idx >= 0 {
-			str1 := str[:idx]
-			ret[i] = str1
+		if name, _, ok := strings.CutLast(str, " "); ok {
+			ret[i] = name
 		} else {
 			ret[i] = str
 		}

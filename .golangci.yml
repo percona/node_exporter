@@ -20,6 +20,10 @@ linters:
       # Used in HTTP handlers, any error is handled by the server itself.
       exclude-functions:
         - (net/http.ResponseWriter).Write
+    modernize:
+      disable:
+        # Its fix needs Go 1.27, which upstream's code doesn't require yet.
+        - embedlit
     revive:
       rules:
         - name: unused-parameter
