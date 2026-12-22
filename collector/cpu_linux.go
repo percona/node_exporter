@@ -18,6 +18,7 @@ package collector
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -31,7 +32,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/procfs"
 	"github.com/prometheus/procfs/sysfs"
-	"golang.org/x/exp/maps"
 )
 
 type cpuCollector struct {
@@ -449,8 +449,8 @@ func (c *cpuCollector) updateCPUStats(newStats map[int64]procfs.CPUStat) {
 
 	// Remove offline CPUs.
 	if len(newStats) != len(c.cpuStats) {
-		onlineCPUIds := maps.Keys(newStats)
-		maps.DeleteFunc(c.cpuStats, func(key int64, item procfs.CPUStat) bool {
+		onlineCPUIds := slices.Collect(maps.Keys(newStats))
+		maps.DeleteFunc(c.cpuStats, func(key int64, _ procfs.CPUStat) bool {
 			return !slices.Contains(onlineCPUIds, key)
 		})
 	}
