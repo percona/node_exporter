@@ -1,6 +1,6 @@
 module github.com/prometheus/node_exporter
 
-go 1.26.9
+go 1.27.5
 
 require (
 	github.com/alecthomas/kingpin/v2 v2.4.0
